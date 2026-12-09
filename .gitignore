@@ -60,4 +60,8 @@ spec/fixtures/logo.png
 /images/
 _scratch_*
 
+# Local activity-tracking log (per-machine, regenerated at runtime)
+/tracking.json
+/data/tracking.json
+
 test.js

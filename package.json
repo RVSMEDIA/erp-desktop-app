@@ -56,15 +56,15 @@
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
-      "arch": "universal"
+      "minimumSystemVersion": "12.0"
     },
     "mas": {
       "icon": "assets/icon.png",
       "type": "distribution",
-      "arch": "universal",
       "entitlements": "build/entitlements.mas.plist",
       "entitlementsInherit": "build/entitlements.mas.inherit.plist",
-      "provisioningProfile": "build/embedded.provisionprofile"
+      "provisioningProfile": "build/embedded.provisionprofile",
+      "minimumSystemVersion": "12.0"
     },
     "afterSign": "build/notarize.js",
     "win": {

@@ -250,8 +250,12 @@ jobs:
       # separately, so decryption fails for both. Importing twice - the
       # second with create-keychain: false so it adds to the keychain the
       # first call already created/unlocked, instead of starting a new one -
-      # is the combination that's actually documented to work.
+      # is the combination that's actually documented to work. Each call
+      # also generates its own random keychain-password when none is given,
+      # so the second call's self-generated one doesn't match the first
+      # call's and its unlock fails - pin both to the first call's output.
       - name: Import Mac App Store distribution certificate
+        id: import_mas_app_cert
         if: steps.mas_signing_check.outputs.configured == 'true'
         uses: apple-actions/import-codesign-certs@v3
         with:
@@ -265,6 +269,7 @@ jobs:
           p12-file-base64: ${{ secrets.MAS_INSTALLER_CERTIFICATE_P12_BASE64 }}
           p12-password: ${{ secrets.MAS_INSTALLER_CERTIFICATE_PASSWORD }}
           create-keychain: false
+          keychain-password: ${{ steps.import_mas_app_cert.outputs.keychain-password }}
 
       - name: Install provisioning profile
         if: steps.mas_signing_check.outputs.configured == 'true'

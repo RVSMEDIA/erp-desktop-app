@@ -240,12 +240,18 @@ jobs:
           CERT_B64: ${{ secrets.MAS_CERTIFICATE_P12_BASE64 }}
         run: echo "configured=$([ -n \"$CERT_B64\" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      - name: Import Mac App Store distribution certificate
+      # Two certificates are needed for a mas build: the app-signing one
+      # ("3rd Party Mac Developer Application") and the pkg-installer-signing
+      # one ("3rd Party Mac Developer Installer") - electron-builder can't
+      # produce a submittable .pkg with only the app-signing cert. This
+      # action accepts a comma-separated list to import both into the same
+      # temporary keychain in one step.
+      - name: Import Mac App Store distribution & installer certificates
         if: steps.mas_signing_check.outputs.configured == 'true'
         uses: apple-actions/import-codesign-certs@v3
         with:
-          p12-file-base64: ${{ secrets.MAS_CERTIFICATE_P12_BASE64 }}
-          p12-password: ${{ secrets.MAS_CERTIFICATE_PASSWORD }}
+          p12-file-base64: ${{ secrets.MAS_CERTIFICATE_P12_BASE64 }},${{ secrets.MAS_INSTALLER_CERTIFICATE_P12_BASE64 }}
+          p12-password: ${{ secrets.MAS_CERTIFICATE_PASSWORD }},${{ secrets.MAS_INSTALLER_CERTIFICATE_PASSWORD }}
 
       - name: Install provisioning profile
         if: steps.mas_signing_check.outputs.configured == 'true'

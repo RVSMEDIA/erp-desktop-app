@@ -75,8 +75,8 @@
       "publish": [
         {
           "provider": "github",
-          "owner": "mandeepsng",
-          "repo": "screenshort-app",
+          "owner": "RVSMEDIA",
+          "repo": "erp-desktop-app",
           "releaseType": "draft"
         }
       ]
@@ -117,8 +117,8 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "mandeepsng",
-        "repo": "screenshort-app",
+        "owner": "RVSMEDIA",
+        "repo": "erp-desktop-app",
         "releaseType": "draft"
       }
     ]

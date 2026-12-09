@@ -243,15 +243,28 @@ jobs:
       # Two certificates are needed for a mas build: the app-signing one
       # ("3rd Party Mac Developer Application") and the pkg-installer-signing
       # one ("3rd Party Mac Developer Installer") - electron-builder can't
-      # produce a submittable .pkg with only the app-signing cert. This
-      # action accepts a comma-separated list to import both into the same
-      # temporary keychain in one step.
-      - name: Import Mac App Store distribution & installer certificates
+      # produce a submittable .pkg with only the app-signing cert. A single
+      # comma-separated p12-file-base64/p12-password call was tried here but
+      # the action concatenates the files and joins the passwords into one
+      # literal "pass1,pass2" string rather than pairing and importing each
+      # separately, so decryption fails for both. Importing twice - the
+      # second with create-keychain: false so it adds to the keychain the
+      # first call already created/unlocked, instead of starting a new one -
+      # is the combination that's actually documented to work.
+      - name: Import Mac App Store distribution certificate
         if: steps.mas_signing_check.outputs.configured == 'true'
         uses: apple-actions/import-codesign-certs@v3
         with:
-          p12-file-base64: ${{ secrets.MAS_CERTIFICATE_P12_BASE64 }},${{ secrets.MAS_INSTALLER_CERTIFICATE_P12_BASE64 }}
-          p12-password: ${{ secrets.MAS_CERTIFICATE_PASSWORD }},${{ secrets.MAS_INSTALLER_CERTIFICATE_PASSWORD }}
+          p12-file-base64: ${{ secrets.MAS_CERTIFICATE_P12_BASE64 }}
+          p12-password: ${{ secrets.MAS_CERTIFICATE_PASSWORD }}
+
+      - name: Import Mac App Store installer certificate
+        if: steps.mas_signing_check.outputs.configured == 'true'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MAS_INSTALLER_CERTIFICATE_P12_BASE64 }}
+          p12-password: ${{ secrets.MAS_INSTALLER_CERTIFICATE_PASSWORD }}
+          create-keychain: false
 
       - name: Install provisioning profile
         if: steps.mas_signing_check.outputs.configured == 'true'

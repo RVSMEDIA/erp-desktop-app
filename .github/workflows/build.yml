@@ -294,12 +294,15 @@ jobs:
           path: ${{ steps.find_pkg.outputs.path }}
           if-no-files-found: error
 
-      # Gated behind the manual "upload_testflight" input (see the top-level
-      # "on:" block) rather than running on every tag push - each upload
-      # consumes an App Store Connect build slot, so this stays opt-in until
-      # the signing/profile setup is confirmed working.
+      # Runs on every tag push now that the signing/profile setup is
+      # confirmed working - a separate manual workflow_dispatch run after
+      # the fact would rebuild from scratch and isn't guaranteed to produce
+      # a byte-identical .pkg to the one the tag push already built (same
+      # class of issue as the "one trigger means exactly one build" note
+      # above). The manual "upload_testflight" checkbox still works too,
+      # for a workflow_dispatch run that isn't a tag push.
       - name: Upload build to TestFlight
-        if: steps.mas_signing_check.outputs.configured == 'true' && github.event.inputs.upload_testflight == 'true'
+        if: steps.mas_signing_check.outputs.configured == 'true' && (github.ref_type == 'tag' || github.event.inputs.upload_testflight == 'true')
         uses: apple-actions/upload-testflight-build@v1
         with:
           app-path: ${{ steps.find_pkg.outputs.path }}

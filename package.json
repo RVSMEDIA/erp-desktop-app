@@ -1,0 +1,126 @@
+{
+  "name": "rvsdesktime",
+  "version": "2.0.11",
+  "description": "time tracking software",
+  "main": "main.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "postinstall": "electron-builder install-app-deps",
+    "dev": "electron .",
+    "start": "electron-forge start",
+    "build": "electron-builder",
+    "build:win": "electron-builder build --win",
+    "build:linux": "electron-builder build --linux",
+    "build:mac": "electron-builder build --mac",
+    "build:mas": "electron-builder build --mac mas"
+  },
+  "author": "Mandeep Singh <mandeep@rvsmedia.com>",
+  "license": "ISC",
+  "devDependencies": {
+    "@electron/notarize": "^2.5.0",
+    "electron": "^24.1.2",
+    "electron-builder": "^26.18.0",
+    "electron-packager": "^17.1.1",
+    "node-addon-api": "^7.0.0"
+  },
+  "dependencies": {
+    "@fontsource/pacifico": "^5.3.0",
+    "accelerator": "^0.2.0",
+    "axios": "^1.4.0",
+    "buffer": "^6.0.3",
+    "canvas-confetti": "^1.9.3",
+    "electron-updater": "^6.1.8",
+    "fs-extra": "^11.1.1",
+    "gsap": "^3.15.1",
+    "lodash": "^4.17.21",
+    "openai": "^3.3.0",
+    "pyodide": "^0.23.4",
+    "stream": "^0.0.2",
+    "three": "^0.187.0"
+  },
+  "build": {
+    "appId": "track360.rvsmedia.com",
+    "productName": "Track-360",
+    "copyright": "Copyright © 2027 by RVS Media",
+    "asar": false,
+    "directories": {
+      "output": "dist"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "assets/icon.png",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
+    },
+    "mas": {
+      "icon": "assets/icon.png",
+      "type": "distribution",
+      "entitlements": "build/entitlements.mas.plist",
+      "entitlementsInherit": "build/entitlements.mas.inherit.plist",
+      "provisioningProfile": "build/embedded.provisionprofile"
+    },
+    "afterSign": "build/notarize.js",
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "artifactName": "${productName}_Setup_${version}.${ext}",
+      "icon": "assets/icon.png",
+      "publish": [
+        {
+          "provider": "github",
+          "owner": "mandeepsng",
+          "repo": "screenshort-app",
+          "releaseType": "draft"
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "${productName}_Portable_${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utilities",
+      "icon": "assets/icon.png",
+      "extraFiles": [
+        {
+          "from": ".env",
+          "to": ".env"
+        }
+      ]
+    },
+    "deb": {
+      "depends": [
+        "libnotify4",
+        "libappindicator3-1 | libayatana-appindicator3-1",
+        "libxtst6",
+        "libnss3",
+        "scrot",
+        "policykit-1 | polkitd-pkexec | polkitd"
+      ],
+      "afterInstall": "build/linux/after-install.sh",
+      "afterRemove": "build/linux/after-remove.sh"
+    },
+    "nsis": {
+      "oneClick": true,
+      "allowToChangeInstallationDirectory": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "mandeepsng",
+        "repo": "screenshort-app",
+        "releaseType": "draft"
+      }
+    ]
+  }
+}

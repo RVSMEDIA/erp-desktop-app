@@ -1,0 +1,284 @@
+name: Build Track-360
+
+on:
+  # Only a version tag push builds automatically - a plain push to master no
+  # longer does. That used to mean two separate builds existed for the same
+  # version (one from the master push, a second from the tag push moments
+  # later) which aren't guaranteed to be byte-identical (fresh timestamps,
+  # electron download fetched again, etc.), so the release's installer and
+  # its checksum/signature metadata could end up mismatched depending on
+  # which build happened to be the one actually attached to the release.
+  # One trigger means exactly one build, and that same build is what gets
+  # drafted onto the tag's release - never a second, slightly different one.
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a draft GitHub Release with this build? (installers only otherwise)'
+        type: boolean
+        default: false
+      upload_testflight:
+        description: 'Upload the Mac App Store build to TestFlight? (built but not uploaded otherwise)'
+        type: boolean
+        default: false
+
+# Cancel an older in-progress run on the same branch/tag when a new one starts.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+# Needed so electron-builder can create/attach assets to a GitHub Release
+# when a build is triggered by a version tag (see "--publish onTag" below).
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # electron-builder's own "onTag" auto-detection of "was this triggered by a tag
+      # push" wasn't reliable against GitHub Actions on an earlier electron-builder
+      # version - it silently built without publishing even on a real tag push with a
+      # matching version. Deciding this ourselves is explicit and doesn't depend on
+      # that detection: publish on a tag push (the workflow's only automatic trigger -
+      # see the top-level "on:"), or when manually triggered with the "publish"
+      # checkbox on; an unchecked manual run just builds (releaseType: draft in
+      # package.json means even a publish here creates a draft, not a public release -
+      # someone still clicks "Publish" on it).
+      - name: Build Windows installer
+        run: npm run build:win -- --publish ${{ (github.ref_type == 'tag' || github.event.inputs.publish == 'true') && 'always' || 'never' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: track-360-windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # package.json's build.linux.extraFiles copies ".env" into the package.
+      # It's gitignored and nothing in the app currently reads it (see
+      # PROJECT_OVERVIEW.md), but electron-builder still fails with ENOENT if
+      # the source file is missing entirely - a placeholder keeps CI green.
+      - name: Ensure placeholder .env exists
+        run: touch .env
+
+      - name: Build Linux packages (.deb + .AppImage)
+        run: npm run build:linux -- --publish ${{ (github.ref_type == 'tag' || github.event.inputs.publish == 'true') && 'always' || 'never' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Linux build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: track-360-linux
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
+
+  # Smoke-tests that the .deb actually installs cleanly (all declared
+  # "depends" resolve via apt) on each Ubuntu release, instead of only
+  # finding out from a user's machine later (see the gconf2/libappindicator1
+  # incident this matrix exists to catch). Runs each version as a container
+  # on top of the ubuntu-latest runner rather than needing a matching
+  # runner-OS per version, since GitHub only hosts one Ubuntu runner image.
+  # 18.04 is intentionally excluded - it's EOL and its Docker Hub image's
+  # archive mirrors are gone, so `apt-get update` can't succeed there
+  # regardless of this app's own dependencies.
+  test-linux-install:
+    needs: build-linux
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu_version: ['22.04', '24.04', '26.04']
+    container:
+      image: ubuntu:${{ matrix.ubuntu_version }}
+    steps:
+      - name: Download Linux build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: track-360-linux
+          path: dist
+
+      - name: Install the .deb via apt and verify dependencies resolve
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y ./dist/*.deb
+
+      # Ubuntu 22.04+ dropped libfuse2 from the default install, which
+      # AppImage's runtime needs to mount itself. Confirmed (both on
+      # electron-builder 23.6.0 and after upgrading to 26.18.0, which ships a
+      # newer AppImage runtime) that there's no auto-fallback to
+      # extract-and-run here - it's a hard requirement. This is now a
+      # documented one-time prerequisite for AppImage users (see README's
+      # Linux install section) rather than something to fix in the build, so
+      # this check only warns - it doesn't fail the build.
+      - name: Check AppImage still starts without libfuse2 installed
+        run: |
+          apt-get install -y --no-install-recommends xvfb
+          APPIMAGE_FILE=$(ls ./dist/*.AppImage)
+          chmod +x "$APPIMAGE_FILE"
+          xvfb-run -a timeout 10 "$APPIMAGE_FILE" --no-sandbox > appimage-output.log 2>&1 || true
+          cat appimage-output.log
+          if grep -qi "AppImages require FUSE" appimage-output.log; then
+            echo "::warning::AppImage needs libfuse2 on Ubuntu ${{ matrix.ubuntu_version }} (documented one-time prerequisite, see README) - not a build failure."
+          else
+            echo "No FUSE-related startup failure detected on Ubuntu ${{ matrix.ubuntu_version }}."
+          fi
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # electron-builder 23.6.0's own CSC_LINK/CSC_KEY_PASSWORD temp-keychain
+      # handling fails on current macOS runners ("security set-key-partition-list"
+      # / SecKeychainUnlock errors) - a known incompatibility between this old
+      # electron-builder version and newer macOS's `security` CLI. This action
+      # does the keychain creation/import/partition-list dance itself and is
+      # kept up to date for current macOS, so skip electron-builder's own
+      # import entirely and let it auto-discover the identity this leaves in
+      # the keychain. Skipped when the cert secret isn't set yet (e.g. PRs
+      # from forks don't get secrets) so the build still succeeds unsigned.
+      - name: Check signing secrets
+        id: signing_check
+        env:
+          CERT_B64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+        run: echo "configured=$([ -n \"$CERT_B64\" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Import code signing certificate
+        if: steps.signing_check.outputs.configured == 'true'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          p12-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+
+      - name: Build macOS dmg
+        run: npm run build:mac -- --publish ${{ (github.ref_type == 'tag' || github.event.inputs.publish == 'true') && 'always' || 'never' }}
+        env:
+          # APPLE_* vars drive notarization (build/notarize.js afterSign
+          # hook). Code signing identity comes from the keychain the import
+          # step above set up - no CSC_LINK/CSC_KEY_PASSWORD needed here.
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload macOS build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: track-360-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  # Separate from build-macos above: this produces the sandboxed Mac App
+  # Store / TestFlight package (electron-builder's "mas" target), which
+  # needs its own "Apple Distribution" certificate + provisioning profile -
+  # neither is interchangeable with the "Developer ID" identity build-macos
+  # uses for the direct-download dmg. Skips cleanly (rather than failing)
+  # when MAS_CERTIFICATE_P12_BASE64 isn't configured yet.
+  build-mas:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check Mac App Store signing secrets
+        id: mas_signing_check
+        env:
+          CERT_B64: ${{ secrets.MAS_CERTIFICATE_P12_BASE64 }}
+        run: echo "configured=$([ -n \"$CERT_B64\" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Import Mac App Store distribution certificate
+        if: steps.mas_signing_check.outputs.configured == 'true'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MAS_CERTIFICATE_P12_BASE64 }}
+          p12-password: ${{ secrets.MAS_CERTIFICATE_PASSWORD }}
+
+      - name: Install provisioning profile
+        if: steps.mas_signing_check.outputs.configured == 'true'
+        run: echo "${{ secrets.MAS_PROVISIONING_PROFILE_BASE64 }}" | base64 --decode > build/embedded.provisionprofile
+
+      - name: Build Mac App Store package
+        if: steps.mas_signing_check.outputs.configured == 'true'
+        run: npm run build:mas
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Locate built .pkg
+        if: steps.mas_signing_check.outputs.configured == 'true'
+        id: find_pkg
+        run: echo "path=$(find dist -name '*.pkg' | head -n 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload .pkg build artifact
+        if: steps.mas_signing_check.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: track-360-mas
+          path: ${{ steps.find_pkg.outputs.path }}
+          if-no-files-found: error
+
+      # Gated behind the manual "upload_testflight" input (see the top-level
+      # "on:" block) rather than running on every tag push - each upload
+      # consumes an App Store Connect build slot, so this stays opt-in until
+      # the signing/profile setup is confirmed working.
+      - name: Upload build to TestFlight
+        if: steps.mas_signing_check.outputs.configured == 'true' && github.event.inputs.upload_testflight == 'true'
+        uses: apple-actions/upload-testflight-build@v1
+        with:
+          app-path: ${{ steps.find_pkg.outputs.path }}
+          api-key-id: ${{ secrets.APPSTORE_API_KEY_ID }}
+          issuer-id: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}

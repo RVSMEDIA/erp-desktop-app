@@ -13,6 +13,11 @@ let productiveTime = 0;
 let elapsedMinutes = 0;
 let isIdle = false;
 let timelineData = [];
+// Last whole minute (since startTime) that has already been counted + sent to the API.
+let lastCountedMinute = 0;
+// If more than this many minutes passed between two ticks, treat it as sleep (not work)
+// and count just 1 minute, like the old behaviour did.
+const MAX_CATCHUP_MINUTES = 5;
 let logFilePath = path.join(app.getPath('userData'), 'elapsedTime.log');
 
 const tempDir = app.getPath('temp');
@@ -42,6 +47,7 @@ function handlePendingNotifications(responseData) {
 
 function startTimer() {
   startTime = Date.now();
+  lastCountedMinute = 0;
   logFilePath = path.join(app.getPath('userData'), 'elapsedTime.log');
   // logFilePath = timePath;
 
@@ -53,9 +59,20 @@ function startTimer() {
 
     // console.log(`Elapsed time: ${elapsedTime} `);
 
-
-
-    if (elapsedTime % 60 === 0) { // Check if a minute has passed
+    // Was `elapsedTime % 60 === 0`, i.e. "this tick must land on exactly second 60/120/...".
+    // setInterval(1000) is not exact: it drifts, and on macOS App Nap throttles timers of
+    // a background/tray app, so ticks often jump e.g. 59 -> 61 and that minute is skipped
+    // entirely (no file update, no API call). Now we fire whenever a new minute boundary
+    // has been crossed since the last counted one, regardless of the exact second.
+    if (elapsedMinutes > lastCountedMinute) {
+      let minutesToAdd = elapsedMinutes - lastCountedMinute;
+      lastCountedMinute = elapsedMinutes; // set before any await so the next tick can't double-count
+      if (minutesToAdd > MAX_CATCHUP_MINUTES) {
+        writeLogFile(`Timer gap of ${minutesToAdd} min (sleep?) - counting 1 min only`);
+        minutesToAdd = 1;
+      } else if (minutesToAdd > 1) {
+        writeLogFile(`Timer ticks were delayed - catching up ${minutesToAdd} min`);
+      }
       const currentTime = new Date();
       const formattedTime = {
         time: elapsedMinutes,
@@ -84,7 +101,7 @@ function startTimer() {
           const existingEntryIndex = timelineData.findIndex(entry => entry.date === formattedTime.date);
           if (existingEntryIndex >= 0) {
             console.log('timelineData[existingEntryIndex].time=', timelineData[existingEntryIndex].time);
-            elapsedMinutes = timelineData[existingEntryIndex].time + 1;
+            elapsedMinutes = timelineData[existingEntryIndex].time + minutesToAdd;
             formattedTime.time = elapsedMinutes;
             timelineData[existingEntryIndex] = formattedTime;
           } else {
@@ -122,6 +139,7 @@ function startTimer() {
         writeLogFile(`elapsedMinutes inside try : ${elapsedMinutes} minutes`);
         const pendingAckIds = notificationState.getPendingAckIds();
         const timelineResponse = await uploadTimeline(null, timelineApiurl, elapsedMinutes, pendingAckIds);
+        if (!timelineResponse) writeLogFile(`timeline API failed for ${elapsedMinutes} min (see console for error)`);
         if (timelineResponse) notificationState.clearPendingAcks(pendingAckIds);
         handlePendingNotifications(timelineResponse);
         // console.log('API Response:', response.data);
@@ -143,6 +161,7 @@ function startTimer() {
       console.log('Date has changed. Log file deleted.');
       elapsedMinutes = 0; // Reset the elapsed minutes
       timelineData = []; // Reset the timeline data
+      lastCountedMinute = 0; // startTime is reset below, so minute counting restarts from 0
       // Also reset startTime - otherwise the app being left running across
       // midnight (no restart) means the new day's first entry is seeded with
       // elapsedTime since the ORIGINAL startTime (yesterday), e.g. 20+ hours,
@@ -204,8 +223,8 @@ function writeLogFile(data) {
   const downloadPath = app.getPath('downloads');
   const logFilePath = path.join(downloadPath, 'log.txt');
 
-  // Append data to the log file
-  fs.appendFile(logFilePath, data + '\n', (err) => {
+  // Append data to the log file (with timestamp so missed minutes are visible)
+  fs.appendFile(logFilePath, `[${new Date().toISOString()}] ${data}\n`, (err) => {
     if (err) {
       console.error('Error writing to log file:', err);
     } else {
@@ -326,6 +345,12 @@ function initializeTimer() {
 
   powerMonitor.on('resume', () => {
     console.log('System has resumed');
+    // Re-base so the time the Mac was asleep is not counted as worked minutes.
+    if (timerInterval) {
+      startTime = Date.now();
+      lastCountedMinute = 0;
+      writeLogFile('System resumed - timer re-based');
+    }
     // resumeTimer();
     // startTimer();
   });

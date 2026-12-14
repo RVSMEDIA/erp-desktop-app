@@ -25,6 +25,7 @@ const config = require('./config');
 const { version } = require(path.join(__dirname, 'package.json'));
 const { getToken } = require(path.join(__dirname, 'functions', 'auth'));
 const notificationState = require(path.join(__dirname, 'functions', 'notification-state'));
+const { ensureScreenPermission, startScreenPermissionWatch } = require(path.join(__dirname, 'functions', 'screen-permission'));
 console.log(`App version: ${version}`);
 
 // create files in temp folder start
@@ -51,8 +52,6 @@ async function setFullPermissions(directoryPath) {
 // const tempDir = app.getPath('temp');
 const appTempDir = path.join(os.homedir(), '.track360');
 console.log('appTempDir', appTempDir);
-
-setFullPermissions(appTempDir);
 // Create a subdirectory for your app data
 // const appTempDir = path.join(tempDir, 'track-360');
 
@@ -88,7 +87,16 @@ function ensureAppTempDir() {
   }
 }
 
-app.on('ready', ensureAppTempDir);
+// Create the folder synchronously at startup, BEFORE anything touches it.
+// Previously chmod ran here at module load while the folder was only created on
+// 'ready', so on a fresh Mac (no ~/.track360 yet) chmod failed with ENOENT.
+try {
+  ensureAppTempDir();
+  setFullPermissions(appTempDir);
+} catch (error) {
+  console.error('Error creating app data folder:', error);
+  writeLogFile('Error creating app data folder:', error);
+}
 // create files in temp folder end
 
 
@@ -954,6 +962,10 @@ console.log('User is ' + first_name);
       // check user exist or not
       if(getToken() !== null){
 
+        // macOS: ask for Screen Recording right away after login (not 5-10 min later at the
+        // first screenshot), and keep asking while it's off. No-op on Windows/Linux.
+        startScreenPermissionWatch(writeLogFile);
+
         // console.log('token==', getToken());
 
         const today = new Date();
@@ -1585,6 +1597,12 @@ function handleLoginFailure(message) {
 
 ipcMain.on('capture-screenshot', async (event) => {
     // console.log('login herer capture-screenshot');
+    // Without Screen Recording permission macOS returns only the wallpaper, so don't
+    // upload a useless image - prompt the user instead.
+    if (isMac && !(await ensureScreenPermission())) {
+      writeLogFile('Screenshot skipped: Screen Recording permission not granted');
+      return;
+    }
     const displays = screen.getAllDisplays();
     const screenshots = await Promise.all(
     displays.map(async (display) => {
@@ -1609,6 +1627,10 @@ ipcMain.on('capture-screenshot', async (event) => {
       
       // Find the primary display's source
       const primarySource = sources.find(({display_id}) => display_id == primaryDisplay.id)
+      if (!primarySource) {
+        writeLogFile('Screenshot skipped: no capture source for display', primaryDisplay.id);
+        return;
+      }
       
       // Get the image
       const image = primarySource.thumbnail;
@@ -2132,12 +2154,18 @@ async function getIdleTime(){
 
 
 // Function to write log file
-function writeLogFile(data) {
+// Accepts multiple args like console.log, e.g. writeLogFile('Idle for:', ms, 'ms')
+function writeLogFile(...args) {
   const downloadPath = app.getPath('downloads');
   const logFilePath = path.join(downloadPath, 'log.txt');
 
+  const data = args
+    .map((a) => (a instanceof Date ? a.toISOString() : a instanceof Error ? a.stack || a.message : typeof a === 'object' ? JSON.stringify(a) : String(a)))
+    .join(' ');
+  const line = `[${new Date().toISOString()}] ${data}`;
+
   // Append data to the log file
-  fs.appendFile(logFilePath, data + '\n', (err) => {
+  fs.appendFile(logFilePath, line + '\n', (err) => {
     if (err) {
       console.error('Error writing to log file:', err);
     } else {

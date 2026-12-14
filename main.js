@@ -119,6 +119,28 @@ if (process.mas) {
   autoUpdater.quitAndInstall = () => {};
 }
 
+// macOS: electron-updater fires 'update-downloaded' as soon as ITS download finishes,
+// but the app is actually replaced by Squirrel.Mac (ShipIt), which then fetches the zip
+// a second time from electron-updater's local proxy and verifies its signature. Only
+// after Electron's native autoUpdater emits 'update-downloaded' can quitAndInstall()
+// really swap the app. If the app quits before that (old builds quit on
+// window-all-closed the moment the progress window closed), the update is silently lost
+// and the old version just starts again - so on macOS we wait for Squirrel before
+// offering "Restart".
+const useSquirrelMac = process.platform === 'darwin' && !process.mas;
+let squirrelUpdateReady = false;
+if (useSquirrelMac) {
+  require('electron').autoUpdater.on('update-downloaded', () => {
+    squirrelUpdateReady = true;
+    writeLogFile('Updater: macOS installer (Squirrel) has the update ready');
+  });
+}
+function whenUpdateReadyToInstall(callback) {
+  if (!useSquirrelMac || squirrelUpdateReady) return callback();
+  writeLogFile('Updater: waiting for macOS installer (Squirrel) to prepare the update');
+  require('electron').autoUpdater.once('update-downloaded', () => callback());
+}
+
 // A real progress bar window, shown while the update downloads, instead of the old
 // code which called dialog.showMessageBox() on every 'download-progress' tick —
 // that event fires many times per second, so it was stacking a new native dialog box
@@ -239,6 +261,7 @@ autoUpdater.on('download-progress', (progressObj) => {
 // installs. destroy() bypasses closable entirely (unlike close()), so force
 // every window shut right before quitAndInstall() instead of asking nicely.
 function forceCloseAllWindowsAndInstall() {
+  writeLogFile('Updater: quitting to install update');
   BrowserWindow.getAllWindows().forEach((w) => {
     if (!w.isDestroyed()) w.destroy();
   });
@@ -248,6 +271,12 @@ function forceCloseAllWindowsAndInstall() {
 // manually install update
 autoUpdater.on('update-downloaded', (info) => {
   console.log('Update downloaded:', info);
+  writeLogFile('Updater: downloaded', info && info.version);
+  // Progress window stays up (at 100%) until the update can really be installed.
+  whenUpdateReadyToInstall(() => onUpdateReadyToInstall(info));
+});
+
+function onUpdateReadyToInstall(info) {
   closeUpdateProgressWindow();
 
   if (isForcedUpdate) {
@@ -268,7 +297,7 @@ autoUpdater.on('update-downloaded', (info) => {
   dialog.showMessageBox(dialogOpts).then((returnValue) => {
     if (returnValue.response === 0) forceCloseAllWindowsAndInstall();
   });
-});
+}
 
 // auto install new update
 // autoUpdater.on('update-downloaded', (info) => {
@@ -278,6 +307,7 @@ autoUpdater.on('update-downloaded', (info) => {
 
 autoUpdater.on('error', (error) => {
   console.error('Error in auto-updater:', error);
+  writeLogFile('Updater error:', error);
   closeUpdateProgressWindow();
 
   if (isForcedUpdate) {

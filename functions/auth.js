@@ -53,6 +53,25 @@ function userExists() {
   return !!data?.apiResponse?.user;
 }
 
+// Same ~/Downloads/log.txt the rest of the app writes to, so field issues are visible.
+function appendLog(message) {
+  try {
+    const logFilePath = path.join(app.getPath('downloads'), 'log.txt');
+    fs.appendFile(logFilePath, `[${new Date().toISOString()}] ${message}\n`, () => {});
+  } catch (e) { /* never let logging break the API call */ }
+}
+
+// Turns an axios error into one readable line: HTTP status + server reply, or the
+// network error code (ENOTFOUND, ECONNREFUSED, ETIMEDOUT, CERT_*...) when there's no reply.
+function describeAxiosError(error) {
+  if (error.response) {
+    let body = error.response.data;
+    try { body = typeof body === 'string' ? body : JSON.stringify(body); } catch (e) { body = String(body); }
+    return `HTTP ${error.response.status} - ${String(body).slice(0, 300)}`;
+  }
+  return `${error.code || 'NO_CODE'} - ${error.message}`;
+}
+
 // Function to upload timeline data
 async function uploadTimeline(data, uploadUrl, time, seenNotificationIds) {
     try {
@@ -95,6 +114,7 @@ async function uploadTimeline(data, uploadUrl, time, seenNotificationIds) {
 
     } catch (error) {
       console.error('Error while updating timeline:', error.message);
+      appendLog(`timeline API error (time=${time}): ${describeAxiosError(error)}`);
       if (error.response && error.response.status === 401) {
         ipcMain.emit('logout', 'logout ...');
       }

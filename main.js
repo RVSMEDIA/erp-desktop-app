@@ -641,6 +641,14 @@ console.log('User is ' + first_name);
 
 
     const createWindow = () => {
+      // Logged-in users run from the tray only; this window only ever shows the login
+      // page. Without this guard, clicking the Dock icon / reopening the app on macOS
+      // ('activate') opened an empty, non-closable window - which also blocked Cmd+Q
+      // and macOS's "Quit & Reopen" (quit can't close a closable:false window).
+      if (userData && userData.apiResponse) {
+        return null;
+      }
+
       let win = new BrowserWindow({
         width: 480,
         height: 680,
@@ -1948,7 +1956,8 @@ function closeAllWindows() {
 
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
+  // Only the logged-out state has a window (login page); see createWindow().
+  if (BrowserWindow.getAllWindows().length === 0 && !(userData && userData.apiResponse)) {
     createWindow();
   }
 });

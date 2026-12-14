@@ -416,6 +416,8 @@ function readUserArray(key){
 
 
 function killElectronProcessWindow() {
+  // Windows-only .bat; on macOS/Linux openPath would just open the file in an editor.
+  if (process.platform !== 'win32') return;
   const scriptPath = path.join(__dirname, 'kill-electron.bat');
 
   shell.openPath(scriptPath).then((result) => {
@@ -1224,13 +1226,13 @@ console.log('User is ' + first_name);
       })
 
 
+      // Tray app: keep running when the last window closes, on every platform.
+      // This used to call app.quit() on macOS - but a logged-in user has no window at all,
+      // so closing a notification popup (leave/birthday/daily summary...) closed the LAST
+      // window and quit the whole app, stopping time tracking and screenshots.
+      // (Having this listener without quitting is what keeps Electron alive.)
       app.on('window-all-closed', () => {
-        console.log('close')
-        // win.minimize()
-        // On macOS, quit the app when all windows are closed
-        if (process.platform === 'darwin') {
-          app.quit();
-        }
+        console.log('All windows closed - staying alive in the tray');
       });
 
 

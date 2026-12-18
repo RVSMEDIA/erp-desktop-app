@@ -16,9 +16,15 @@ function readState() {
       seenIds: Array.isArray(state.seenIds) ? state.seenIds : [],
       pendingAckIds: Array.isArray(state.pendingAckIds) ? state.pendingAckIds : [],
       lastDailySummaryDate: state.lastDailySummaryDate || null,
+      dailySummaryTime: state.dailySummaryTime || null,
+      trackingStartTime: state.trackingStartTime || null,
+      trackingEndTime: state.trackingEndTime || null,
     };
   } catch (error) {
-    return { lastSeenAt: null, seenIds: [], pendingAckIds: [], lastDailySummaryDate: null };
+    return {
+      lastSeenAt: null, seenIds: [], pendingAckIds: [], lastDailySummaryDate: null,
+      dailySummaryTime: null, trackingStartTime: null, trackingEndTime: null,
+    };
   }
 }
 
@@ -74,6 +80,18 @@ function setLastDailySummaryDate(dateStr) {
   writeState(state);
 }
 
+// Daily work-summary popup time ("HH:MM", 24h) as last sent by the backend. Saved so
+// the right time is used straight after a restart, before the first API response.
+function getDailySummaryTime() {
+  return readState().dailySummaryTime;
+}
+
+function setDailySummaryTime(time) {
+  const state = readState();
+  state.dailySummaryTime = time;
+  writeState(state);
+}
+
 module.exports = {
   readState,
   writeState,
@@ -84,4 +102,6 @@ module.exports = {
   touchLastSeenAt,
   getLastDailySummaryDate,
   setLastDailySummaryDate,
+  getDailySummaryTime,
+  setDailySummaryTime,
 };

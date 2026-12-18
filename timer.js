@@ -5,6 +5,7 @@ const state = require('./state');
 const { getUserData, getToken, userExists, uploadTimeline } = require('./functions/auth');
 const notificationState = require('./functions/notification-state');
 const config = require('./config');
+const trackingWindow = require('./functions/tracking-window');
 
 let startTime;
 let timerInterval;
@@ -27,8 +28,11 @@ var timePath = path.join(appTempDir, 'time.json');
 // The timeline-upload call above already hits the server every minute, so the backend
 // piggybacks any pending leave notifications — and optionally a forced-update signal —
 // on that same response, instead of us polling a separate endpoint for either:
-//   { "notifications": [ ... ], "min_app_version": "v2.0.2" }
+//   { "notifications": [ ... ], "min_app_version": "v2.0.2", "daily_summary_time": "21:00" }
 // `min_app_version` is optional; when absent, no forced update happens (normal flow).
+// `daily_summary_time` is optional; when absent, the last saved time (default 19:00) is kept.
+// `tracking_start_time` + `tracking_end_time` are optional: the working-hours window outside
+// which time isn't counted and no screenshots are taken (see functions/tracking-window.js).
 //
 // This always emits 'pending-notifications' (even with an empty array) so main.js's
 // "was the agent away?" gap check (notificationState.lastSeenAt) gets refreshed every
@@ -42,6 +46,14 @@ function handlePendingNotifications(responseData) {
 
   if (responseData?.min_app_version) {
     ipcMain.emit('min-app-version', null, responseData.min_app_version);
+  }
+
+  if (responseData?.daily_summary_time !== undefined && responseData?.daily_summary_time !== null) {
+    ipcMain.emit('daily-summary-time', null, responseData.daily_summary_time);
+  }
+
+  if (responseData?.tracking_start_time != null && responseData?.tracking_end_time != null) {
+    trackingWindow.setTrackingWindowFromApi(responseData.tracking_start_time, responseData.tracking_end_time, writeLogFile);
   }
 }
 
@@ -64,6 +76,14 @@ function startTimer() {
     // a background/tray app, so ticks often jump e.g. 59 -> 61 and that minute is skipped
     // entirely (no file update, no API call). Now we fire whenever a new minute boundary
     // has been crossed since the last counted one, regardless of the exact second.
+
+    // Outside the working-hours window from the backend: skip these minutes entirely
+    // (not counted, not sent). Moving lastCountedMinute forward means there's no
+    // "catch-up" of the skipped minutes once the window opens again.
+    if (elapsedMinutes > lastCountedMinute && !trackingWindow.checkTrackingWindow(writeLogFile)) {
+      lastCountedMinute = elapsedMinutes;
+    }
+
     if (elapsedMinutes > lastCountedMinute) {
       let minutesToAdd = elapsedMinutes - lastCountedMinute;
       lastCountedMinute = elapsedMinutes; // set before any await so the next tick can't double-count

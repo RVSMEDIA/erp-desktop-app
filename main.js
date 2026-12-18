@@ -25,6 +25,7 @@ const config = require('./config');
 const { version } = require(path.join(__dirname, 'package.json'));
 const { getToken } = require(path.join(__dirname, 'functions', 'auth'));
 const notificationState = require(path.join(__dirname, 'functions', 'notification-state'));
+const trackingWindow = require(path.join(__dirname, 'functions', 'tracking-window'));
 const { ensureScreenPermission, startScreenPermissionWatch } = require(path.join(__dirname, 'functions', 'screen-permission'));
 console.log(`App version: ${version}`);
 
@@ -459,6 +460,43 @@ function killElectronProcessWindow() {
   });
 }
 
+
+// Silent background read of the tracking settings from /api/user - NOT syncUserData()
+// (that one is the manual "Sync Data" menu item: it rewrites data.json and relaunches).
+// Needed because outside the working-hours window the per-minute timeline call is paused,
+// so a changed window / summary time would otherwise only arrive once the old window opens.
+// Backend: add these optional top-level fields to the /api/user response:
+//   "tracking_start_time": "09:00", "tracking_end_time": "18:00", "daily_summary_time": "21:00"
+const SETTINGS_REFRESH_MS = 30 * 60 * 1000;
+
+async function refreshTrackingSettings() {
+  const token = userData?.apiResponse?.token;
+  if (!token) return;
+  try {
+    const response = await axios.get(`${config.API_URL}/api/user`, {
+      headers: { 'Authorization': `Bearer ${token}` },
+      timeout: 30000,
+    });
+    const data = response.data || {};
+    if (data.tracking_start_time != null && data.tracking_end_time != null) {
+      trackingWindow.setTrackingWindowFromApi(data.tracking_start_time, data.tracking_end_time, writeLogFile);
+    }
+    if (data.daily_summary_time != null) {
+      ipcMain.emit('daily-summary-time', null, data.daily_summary_time);
+    }
+  } catch (error) {
+    // Never log out from here - the timeline call already handles 401s.
+    writeLogFile(`[settings] /api/user refresh failed: ${error.response ? 'HTTP ' + error.response.status : (error.code || error.message)}`);
+  }
+}
+
+function startTrackingSettingsRefresh() {
+  refreshTrackingSettings(); // once at startup (app may start outside the window)
+  setInterval(() => {
+    // inside the window the per-minute timeline response already carries these
+    if (!trackingWindow.isWithinTrackingWindow()) refreshTrackingSettings();
+  }, SETTINGS_REFRESH_MS);
+}
 
 async function syncUserData()
 {
@@ -903,7 +941,28 @@ console.log('User is ' + first_name);
       queueNotificationWindow('holiday.html', opts || {});
     }
 
-    // ---------- 7 PM daily work-summary trigger ----------
+    // ---------- daily work-summary trigger (time comes from the backend) ----------
+    // The backend sends `daily_summary_time` on the per-minute timeline response
+    // (timer.js -> 'daily-summary-time'). It's saved locally so a restart keeps using it.
+    // Until the backend has ever sent one, the old fixed 7 PM is used.
+    const DEFAULT_DAILY_SUMMARY_TIME = '19:00';
+    const DAILY_SUMMARY_WINDOW_MINUTES = 60; // still show it if the app starts up to 1h late
+
+    ipcMain.on('daily-summary-time', (event, value) => {
+      const parsed = trackingWindow.parseClockTime(value);
+      if (!parsed) {
+        writeLogFile(`[daily-summary] ignoring invalid daily_summary_time from API: ${JSON.stringify(value)}`);
+        return;
+      }
+      if (parsed !== notificationState.getDailySummaryTime()) {
+        notificationState.setDailySummaryTime(parsed);
+        writeLogFile(`[daily-summary] time set from API: ${parsed}`);
+      }
+    });
+
+    function getDailySummaryTime() {
+      return notificationState.getDailySummaryTime() || DEFAULT_DAILY_SUMMARY_TIME;
+    }
     // NOTE: this is total elapsed (timer-running) time for today, not idle-excluded —
     // idle detection isn't wired up yet (see PROJECT_OVERVIEW.md), so there's nothing
     // real to subtract. Revisit this once idle tracking is actually connected.
@@ -932,7 +991,12 @@ console.log('User is ' + first_name);
 
     function maybeShowDailySummary() {
       const now = new Date();
-      if (now.getHours() !== 19) return; // only during the 7 PM hour
+      const [hours, minutes] = getDailySummaryTime().split(':').map(Number);
+      const scheduled = new Date(now);
+      scheduled.setHours(hours, minutes, 0, 0);
+      const minutesSince = (now - scheduled) / 60000;
+      // only from the scheduled time until DAILY_SUMMARY_WINDOW_MINUTES after it
+      if (minutesSince < 0 || minutesSince >= DAILY_SUMMARY_WINDOW_MINUTES) return;
 
       const todayStr = now.toDateString();
       if (notificationState.getLastDailySummaryDate() === todayStr) {
@@ -1057,10 +1121,12 @@ console.log('User is ' + first_name);
           }
         }
 
+        startTrackingSettingsRefresh();
+
         setInterval(maybeShowDailySummary, 60 * 1000);
 
         console.log('maybeShowDailySummary() called');
-        maybeShowDailySummary(); // in case the app was opened while already inside the 7 PM hour
+        maybeShowDailySummary(); // in case the app was opened while already inside the summary window
       }
 
       autoUpdater.checkForUpdatesAndNotify();
@@ -1425,6 +1491,8 @@ function readUserData() {
       const delay = timerFunc.screenshort_time();
       intervalId = setInterval(() => {
         console.log('callscreenshort started delay....', delay);
+        // No screenshots outside the working-hours window sent by the backend.
+        if (!trackingWindow.checkTrackingWindow(writeLogFile)) return;
         if(isWindows || isMac){
           ipcMain.emit('capture-screenshot', 'Capture screenshot taken');
         }

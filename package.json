@@ -18,7 +18,7 @@
   "license": "ISC",
   "devDependencies": {
     "@electron/notarize": "^2.5.0",
-    "electron": "34.5.8",
+    "electron": "40.10.6",
     "electron-builder": "^26.18.0",
     "electron-packager": "^17.1.1",
     "node-addon-api": "^7.0.0"

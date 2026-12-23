@@ -1283,11 +1283,10 @@ console.log('User is ' + first_name);
 
         // if(!tray){
 
-          const iconPath = path.join(__dirname, 'assets/icon.png');
-          // assets/icon.png is the full 512x512 app icon - macOS menu bar
-          // icons need to be ~16-22px, feeding it the full-size image causes
-          // garbled/oversized rendering in the tray. Resize to a standard
-          // tray icon size for a clean render on all platforms.
+          const iconPath = path.join(__dirname, 'assets/tray-icon.png');
+          // assets/tray-icon.png is the RVS favicon, already sized for the
+          // system tray (32x32) - resize down slightly for a clean render
+          // on all platforms instead of upscaling a small source image.
           const trayIcon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
 
           tray = new Tray(trayIcon)

@@ -17,8 +17,8 @@
   "author": "Mandeep Singh <mandeep@rvsmedia.com>",
   "license": "ISC",
   "devDependencies": {
-    "@electron/notarize": "^2.5.0",
-    "electron": "40.10.6",
+    "@electron/notarize": "^3.1.2",
+    "electron": "45.8.2",
     "electron-builder": "^26.18.0",
     "electron-packager": "^17.1.1",
     "node-addon-api": "^7.0.0"
@@ -56,7 +56,7 @@
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
-      "minimumSystemVersion": "12.0"
+      "minimumSystemVersion": "13.0"
     },
     "mas": {
       "icon": "assets/icon.png",
@@ -64,7 +64,7 @@
       "entitlements": "build/entitlements.mas.plist",
       "entitlementsInherit": "build/entitlements.mas.inherit.plist",
       "provisioningProfile": "build/embedded.provisionprofile",
-      "minimumSystemVersion": "12.0"
+      "minimumSystemVersion": "13.0"
     },
     "afterSign": "build/notarize.js",
     "win": {
